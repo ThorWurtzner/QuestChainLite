@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Quest Chain Lite
 ## Notes: Quest chain tooltips and a parchment list beside opened quests.
-## Version: 2.0.1
+## Version: 2.0.2
 ## OptionalDeps: QuestieDB, Questie
 ## IconTexture: Interface\AddOns\QuestChainLite\Icon.tga
 

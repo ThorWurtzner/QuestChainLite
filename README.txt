@@ -1,4 +1,4 @@
-QUEST CHAIN LITE 2.0.1
+QUEST CHAIN LITE 2.0.2
 World of Warcraft: Forever 1.60.1, interface 16001
 
 Install
@@ -41,6 +41,12 @@ Reading the panel
   rewards. Active quests use live progress when available. Future quests
   depend on the data the client and QuestieDB can supply. Reward choices
   appear separately, with quantity and quality color when available.
+
+Changes in 2.0.2
+
+- Restores compact progress such as 3/5 in the panel and hover tooltips.
+- Enlarges dungeon icons and aligns them with the quest status column.
+  A dungeon marker moves over only when a second icon is visible.
 
 Changes in 2.0.1
 

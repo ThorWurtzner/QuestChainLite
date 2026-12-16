@@ -4,19 +4,20 @@ local loader, panel, selected, hover, pin, show
 local frame = {}
 local function noop() end
 for method in ([[
-    SetHeight SetSize SetAllPoints SetTextColor SetMaxLines SetJustifyH
+    SetHeight SetAllPoints SetTextColor SetMaxLines SetJustifyH
     SetShadowOffset SetWordWrap SetNonSpaceWrap SetClampedToScreen SetFrameLevel
-    SetScrollChild UpdateScrollChildRect SetVerticalScroll SetAtlas SetTexture
+    SetScrollChild UpdateScrollChildRect SetVerticalScroll SetTexture
     SetVertexColor SetColorTexture EnableMouse RegisterForClicks
     HookScript RegisterEvent SetAlpha
 ]]):gmatch("%S+") do frame[method] = noop end
 function CreateColor(r,g,b,a) return {r=r,g=g,b=b,a=a} end
 function frame:SetGradient(_, left, right) self.left, self.right = left, right end
 function frame:SetWidth(width) self.width = width end
+function frame:SetSize(width, height) self.width, self.height = width, height end
 function frame:ClearAllPoints() self.points = {} end
-function frame:SetPoint(point, _, _, x, y)
+function frame:SetPoint(point, relative, anchor, x, y)
     self.points = self.points or {}
-    self.points[point] = { x = x, y = y }
+    self.points[point] = { relative = relative, anchor = anchor, x = x, y = y }
 end
 function frame:GetParent() return self.parent end
 function frame:SetParent(p) self.parent = p end
@@ -45,6 +46,7 @@ local function new(parent)
 end
 local paper
 function frame:SetAtlas(atlas)
+    self.atlas = atlas
     if atlas == "QuestDetailsBackgrounds" then paper = self end
 end
 frame.CreateTexture, frame.CreateFontString = new, new
@@ -92,7 +94,7 @@ local function find(id)
 end
 local function expect(s) assert(GameTooltip.value:find(s, 1, true), GameTooltip.value) end
 open(3)
-assert(panel.title.value == "Hunt" and panel.progress.value:find("Step 2 of 3"))
+assert(panel.title.value == "Hunt" and panel.progress.value == "|A:Dungeon:24:24:0:0|a  2/3")
 assert(find(3).number.value == "2" and find(3).highlight.visible)
 assert(paper.points.TOPLEFT.x == 6 and paper.points.BOTTOMRIGHT.y == 6)
 assert(panel.body.width == panel.width - 24)
@@ -103,7 +105,30 @@ assert(find(4).text.points.TOPLEFT.x == find(3).text.points.TOPLEFT.x)
 open(4)
 assert(not find(3).highlight.visible and not find(3).highlightRight.visible)
 assert(find(4).highlight.visible and find(4).highlightRight.visible)
+local dungeonRow = find(4)
+local marker = dungeonRow.dungeon
+assert(marker.atlas == "Dungeon" and marker.width == 32 and marker.height == 32)
+local function checkSlot(shift)
+    local point = marker.points.CENTER
+    assert(point.relative == dungeonRow.done and point.anchor == "CENTER")
+    assert(point.x == -shift and point.y == 0 and marker.visible)
+    assert(dungeonRow.done.visible == (shift > 0))
+    assert(dungeonRow.text.width == panel.body.width - 46 - shift)
+end
+checkSlot(0)
+local getIndex, isComplete = C_QuestLog.GetLogIndexForQuestID, C_QuestLog.IsComplete
+C_QuestLog.GetLogIndexForQuestID = function(id) return id == 4 and 1 or getIndex(id) end
+C_QuestLog.IsComplete = function(id) return id == 4 or isComplete(id) end
+loader:OnEvent("QUEST_LOG_UPDATE")
+checkSlot(17)
+C_QuestLog.IsComplete = isComplete
+loader:OnEvent("QUEST_LOG_UPDATE")
+checkSlot(0)
 open(3)
+checkSlot(17)
+C_QuestLog.GetLogIndexForQuestID = getIndex
+open(3)
+checkSlot(0)
 local row = find(6)
 row:OnEnter()
 expect("[42] Finale")
@@ -132,14 +157,14 @@ open(27)
 assert(not panel.visible)
 GameTooltip.value = ""
 hover(nil, button, 3)
-expect("Step 2 of 3")
+expect("|A:Dungeon:24:24:0:0|a 2/3")
 expect("Leads to: The Deadmines")
 assert(not GameTooltip.value:find("Side") and not GameTooltip.value:find("Next:"))
 local icon = { data = { QuestData = true, Id = 3 } }
 GameTooltip.owner, GameTooltip._owner, GameTooltip._Rebuild, GameTooltip.value = icon, icon, noop, "Hunt"
 GameTooltip.npcAndObjectOrder = { Guide = { Hunt = {questId = 3} } }
 pin(nil, GameTooltip)
-expect("Step 2 of 3")
+expect("|A:Dungeon:24:24:0:0|a 2/3")
 assert(select(2, GameTooltip.value:gsub("\n", "")) == 1)
 assert(select(2, GameTooltip.value:gsub("Hunt", "")) == 1)
 assert(not GameTooltip.value:find("Next:") and not GameTooltip.value:find("Side"))

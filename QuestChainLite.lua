@@ -3,7 +3,8 @@ local L, lib, isID = ns.L, ns.lib, ns.isID
 local db = lib and lib.Quest
 local completed, inLog = ns.completed, ns.inLog
 local chainIcon = "|TInterface\\AddOns\\QuestChainLite\\Icon.tga:13:13:0:0|t"
-local dungeonIcon = "|A:Dungeon:13:13:0:0|a"
+-- The map atlas has a wide transparent margin around the portal.
+local dungeonIcon = "|A:Dungeon:24:24:0:0|a"
 local questieTags, refreshChainPanel
 
 -- QuestieDB AreaTable IDs for confirmed dungeon areas. Used for future quests
@@ -341,7 +342,7 @@ local function createChainPanel(host)
     frame.title:SetMaxLines(1)
 
     frame.progress = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    frame.progress:SetPoint("TOP", frame, "TOP", 0, -33)
+    frame.progress:SetPoint("CENTER", frame, "TOP", 0, -40)
     frame.progress:SetTextColor(0.82, 0.70, 0.54)
 
     local scroll = CreateFrame("ScrollFrame", "QuestChainLiteChainScroll", frame, "UIPanelScrollFrameTemplate")
@@ -440,8 +441,10 @@ local function getPanelRow(frame, i)
     row.number = row:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     row.number:SetShadowOffset(0, 0)
     row.number:SetPoint("TOPRIGHT", row, "TOPLEFT", 18, -6)
-    row.dungeon = row:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-    row.dungeon:SetText(dungeonIcon)
+    row.dungeon = row:CreateTexture(nil, "ARTWORK")
+    row.dungeon:SetAtlas("Dungeon")
+    row.dungeon:SetSize(32, 32)
+    row.dungeon:Hide()
     row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     row.text:SetJustifyH("LEFT")
     row.text:SetShadowOffset(0, 0)
@@ -491,24 +494,34 @@ local function panelEntries(view, expanded)
 end
 
 local function markState(row, id, selected)
-    row.done:Hide()
+    local showStatus, turnedIn = false, false
     row.done:SetVertexColor(1, 1, 1)
     if inLog(id) then
         local ready = readyToTurnIn(id)
         row.done:SetTexture(ready and "Interface\\GossipFrame\\ActiveQuestIcon"
             or "Interface\\GossipFrame\\AvailableQuestIcon")
         if ready then row.done:SetVertexColor(0.45, 1, 0.45) end
-        row.done:SetShown(ready or not selected)
+        showStatus = ready or not selected
     elseif not selected and completed(id) then
         row.done:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
-        row.done:Show()
-        return true
+        showStatus, turnedIn = true, true
     end
+    row.done:SetShown(showStatus)
+    -- Align the portal with the checkmark column on the first line. Only
+    -- allocate a second slot when the row actually has both markers.
+    row.textInset = 46
+    if row.isDungeon then
+        local shift = showStatus and 17 or 0
+        row.dungeon:ClearAllPoints()
+        row.dungeon:SetPoint("CENTER", row.done, "CENTER", -shift, 0)
+        row.textInset = row.textInset + shift
+    end
+    return turnedIn
 end
 
 local function progressText(view)
     local chain = view.chain
-    if chain then return L.progress:format(chain.step, chain.total) end
+    if chain then return ("%d/%d"):format(chain.step, chain.total) end
     local record = view.read(view.id)
     if record and record.requires == L.all then
         local done = 0
@@ -605,9 +618,10 @@ local function showChainPanel(host, map, view)
         end
         row.text:ClearAllPoints()
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", section and 6 or 26, -5)
-        row.dungeon:Hide()
-        row.textInset = section and 12 or 46
+        row.isDungeon = not section and isDungeonQuest(entry, row.record and row.record.area)
+        row.dungeon:SetShown(row.isDungeon)
         if section then
+            row.textInset = 12
             row.number:SetText("")
             row.text:SetText(row.toggle and entry.label or entry)
             row.text:SetTextColor(0.44, 0.24, 0.09)
@@ -619,15 +633,8 @@ local function showChainPanel(host, map, view)
                 pcall(C_QuestLog.RequestLoadQuestByID, entry)
             end
             local done = markState(row, entry, selected)
-            local dungeon = isDungeonQuest(entry, row.record and row.record.area)
             row.number:SetText(numbers[entry] and tostring(numbers[entry]) or (selected and ">" or "-"))
             row.text:SetText(name)
-            if dungeon then
-                row.dungeon:ClearAllPoints()
-                row.dungeon:SetPoint("TOPRIGHT", row, "TOPRIGHT", -19, -5)
-                row.dungeon:Show()
-                row.textInset = row.textInset + 16
-            end
             if selected then
                 row.text:SetTextColor(0.22, 0.10, 0.03)
             elseif done then
@@ -804,7 +811,11 @@ loader:SetScript("OnEvent", function(_, event, arg, success)
     if event == "QUEST_LOG_UPDATE" then
         if panel and panel:IsVisible() then
             for _, row in ipairs(panel.rows) do
-                if row.questID and row:IsVisible() then markState(row, row.questID, row.questID == panel.questID) end
+                if row.questID and row:IsVisible() then
+                    local inset = row.textInset
+                    markState(row, row.questID, row.questID == panel.questID)
+                    if row.textInset ~= inset then refreshChainPanel() end
+                end
             end
             refreshRowPreview()
         end
