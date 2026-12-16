@@ -1,4 +1,4 @@
-QUEST CHAIN LITE 1.4.1
+QUEST CHAIN LITE 2.0.0
 World of Warcraft: Forever 1.60.1, interface 16001
 
 Install
@@ -16,42 +16,57 @@ Open the standard quest log and hover a quest name. The normal tooltip shows a
 short chain summary. Hovering a Questie quest pin on the world map shows the same
 summary for that pin's quest. Quests with no known chain get no extra lines.
 
-Open a quest in the map's quest log or at a quest giver to see its chain on a
-parchment panel beside it. At quest givers it appears on the offer, progress and
-reward pages. The opened quest is highlighted, turned-in quests get checkmarks,
-and known dungeon steps have the dungeon icon. Long lists scroll. The panel
-prefers the right side and moves left if needed. At a quest giver it stays hidden
-if neither side has room. For branches or incomplete data, the list groups known
-earlier quests and follow-ups.
+Open a quest in the map's quest log or at a quest giver to see its connections
+on a parchment panel. The panel follows the offer, progress and reward pages.
+It moves to the left when the right side is too narrow and stays hidden at
+a quest giver if neither side has room. Instant Quest Text disables the fade.
 
-Example
+Reading the panel
 
-  [Chain icon] 3/4
-  Requires: Pie for Billy
-  Next: Goldtooth
+- Numbers show your position within a sequence. Blizzard's ordered quest lines
+  take precedence. With QuestieDB, numbering stops at ambiguous connections.
+  For example, Tiger Mastery has four steps between Welcome to the Jungle and
+  Big Game Hunter. The latter also requires Panther Mastery and Raptor Mastery.
+- The highlighted row is the quest you opened. A checkmark means turned in.
+  Other active quests show an exclamation mark. A question mark means ready
+  to turn in. Click another active quest in the map panel to view it outside
+  combat. At a quest giver, rows are preview-only.
+- Separate groups show direct prerequisites, optional introductions, side
+  quests and follow-ups. "Requires one" means alternatives. "Requires all"
+  means every listed quest is needed. Click "+N more" to expand larger groups.
+- A dungeon icon indicates a dungeon quest on the current route or a connected
+  branch. Hover the selected quest or its log entry for the destination when
+  known. A branch may have additional requirements.
+- Hover rows for level, starter and area, objectives, requirements and item
+  rewards. Active quests use live progress when available. Future quests
+  depend on the data the client and QuestieDB can supply. Reward choices
+  appear separately, with quantity and quality color when available.
 
-A small gold chain link marks a quest chain. The game's dungeon entrance icon
-marks chains where the current quest or a known later step is a dungeon quest.
-That includes branches and outdoor lead-ins such as The Defias Brotherhood
-before The Deadmines. Coverage depends on the quest links and dungeon details
-available from Blizzard and QuestieDB.
+Changes in 2.0.0
 
-The summary shows immediate links and up to three names per line. A step count
-appears for an ordered Blizzard quest line or a linear path in QuestieDB. Branches
-and incomplete chains can still show the links that are available.
+- Keeps clear sequences numbered inside branching quest lines and groups
+  nearby connections instead of listing every earlier and later quest.
+- Adds shared quest titles, prerequisite progress and expandable groups.
+- Filters QuestieDB connections with incompatible race or class requirements
+  when the provider supplies the appropriate character masks.
+- Adds dungeon destinations, starter locations and quest levels to previews.
+- Adds quest log navigation, active and ready markers and cached item lookup.
+- Uses QuestieDB contract 6 when available. Older providers and Blizzard-only
+  installations remain supported. Questie map pins require Questie.
+- Includes English, German and French interface labels with English fallback.
 
-Compatibility
+Development
 
-Checked against Forever's published UI and quest API, local client 1.60.1.70862,
-Questie 12.6.2 and QuestieDB 1.0.11. Tested with Lua 5.1, installed Forever quest
-records and Questie's tooltip renderer. Live in-game verification is pending.
-The Questie map integration uses its current tooltip renderer and may need an
-update if Questie changes that renderer.
+Run "lua tests/run.lua" with Lua 5.1 from the repository root. Tests use
+synthetic records and simulated game frames and are excluded from the package.
+For a live check, open Tiger Mastery, Big Game Hunter and The Defias Brotherhood.
+Verify the numbered steps, shared requirements and dungeon destination, then
+check a quest giver and a Questie world map pin. The Questie hook depends on
+its tooltip renderer. Offline tests do not verify real in-game layout.
 
 Blizzard UI source mirror
 https://github.com/Gethe/wow-ui-source/blob/forever/Interface/AddOns/Blizzard_UIPanels_Game/Mainline/QuestMapFrame.lua
 https://github.com/Gethe/wow-ui-source/blob/forever/Interface/AddOns/Blizzard_UIPanels_Game/Mainline/QuestFrame.lua
 
-Questie Forever release and QuestieDB documentation
-https://www.curseforge.com/wow/addons/questie/files/9467165
+QuestieDB API
 https://github.com/Questie/QuestieDB/blob/master/docs/api.md

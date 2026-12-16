@@ -2,3 +2,6 @@ package-as: QuestChainLite
 optional-dependencies:
   - questie
   - questiedb
+
+ignore:
+  - tests

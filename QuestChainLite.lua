@@ -1,12 +1,10 @@
-local addonName = ...
-local fields = { "preQuestSingle", "preQuestGroup", "nextQuestInChain", "childQuests", "parentQuest", "zoneOrSort" }
-local indexFields = { "preQuestSingle", "preQuestGroup", "nextQuestInChain" }
-local maxSteps = 60
+local addonName, ns = ...
+local L, lib, isID = ns.L, ns.lib, ns.isID
+local db = lib and lib.Quest
 local maxNames = 3
 local chainIcon = "|TInterface\\AddOns\\QuestChainLite\\Icon.tga:13:13:0:0|t"
 local dungeonIcon = "|A:Dungeon:13:13:0:0|a"
-local indexDB, links, questieTags
-local refreshChainPanel
+local questieTags, refreshChainPanel
 
 -- QuestieDB AreaTable IDs for confirmed dungeon areas. Used for future quests
 -- whose tags the client may not have cached. Mixed areas such as Spire need a tag.
@@ -21,150 +19,6 @@ local dungeonAreas = {
     [16732] = true, [16877] = true, [16878] = true, [16879] = true, [16880] = true, -- Excavation Site
     [16919] = true, [17803] = true, -- Hall of Thanes and Blackrock Depths
 }
-
-local function isID(id)
-    return type(id) == "number" and not (issecretvalue and issecretvalue(id)) and id > 0
-end
-
-local function addID(list, id)
-    if not isID(id) then return end
-    for _, existing in ipairs(list) do
-        if existing == id then return end
-    end
-    list[#list + 1] = id
-end
-
-local function recordLink(index, from, to)
-    if not isID(from) or from == to then return end
-    index[from] = index[from] or {}
-    addID(index[from], to)
-end
-
-local function startIndex(db)
-    if not db or db == indexDB or type(db.GetAllIds) ~= "function" or type(db.GetAll) ~= "function" then return end
-    local ok, ids = pcall(db.GetAllIds)
-    if not ok or type(ids) ~= "table" or #ids == 0 then return end
-    indexDB, links = db, nil
-
-    -- Build only the reverse links absent from QuestieDB, a little at a time.
-    local result = { previous = {}, unlocks = {} }
-    local offset = 1
-    local function scanBatch()
-        for i = offset, math.min(offset + 119, #ids) do
-            local id = ids[i]
-            local row = db.GetAll(id, indexFields)
-            if row then
-                recordLink(result.previous, row[3], id)
-                for _, previous in ipairs(row[1] or row[2] or {}) do
-                    recordLink(result.unlocks, math.abs(previous), id)
-                end
-            end
-        end
-        offset = offset + 120
-    end
-    local function tick()
-        if db ~= indexDB or not pcall(scanBatch) then return end
-        if offset <= #ids then
-            C_Timer.After(0, tick)
-        else
-            links = result
-            if refreshChainPanel then refreshChainPanel() end
-        end
-    end
-    C_Timer.After(0, tick)
-end
-
-local function nativeChain(id, mapID)
-    local api = C_QuestLine
-    if not api or not api.GetQuestLineInfo or not api.GetQuestLineQuests then return end
-    local info = api.GetQuestLineInfo(id, mapID)
-    if not info and mapID then info = api.GetQuestLineInfo(id) end
-    if not info or not isID(info.questLineID) then return end
-
-    local ids = api.GetQuestLineQuests(info.questLineID)
-    if type(ids) ~= "table" or #ids < 2 then return end
-    local seen, step = {}, nil
-    for index, questID in ipairs(ids) do
-        if not isID(questID) or seen[questID] then return end
-        seen[questID] = true
-        if questID == id then step = index end
-    end
-    if step then
-        return { step = step, total = #ids, previous = ids[step - 1], next = ids[step + 1], ids = ids, name = info.questLineName }
-    end
-end
-
-local function dbChain(db, id, needsCount, needsList)
-    local index = db == indexDB and links
-    local cache = {}
-    local function read(questID)
-        if cache[questID] ~= nil then return cache[questID] end
-        local values = db.GetAll(questID, fields)
-        if not values then
-            cache[questID] = false
-            return false
-        end
-
-        local single, group, nextID, children, parent, area = unpack(values, 1, #fields)
-        local row = { before = {}, followUps = {}, parent = parent, area = area, previous = index and index.previous[questID] }
-        -- Questie uses the group only if the single-prerequisite field is absent.
-        for _, previous in ipairs(single or group or {}) do
-            if not single then previous = math.abs(previous) end
-            if previous ~= questID then addID(row.before, previous) end
-        end
-        row.requires = #row.before > 1 and (single and "Requires any" or "Requires all") or "Requires"
-        -- The short summary prefers the explicit link. Dungeon detection can also follow branches.
-        local explicit = isID(nextID) and nextID ~= questID
-        if explicit then addID(row.followUps, nextID) end
-        for _, child in ipairs(children or {}) do
-            if child ~= questID then addID(row.followUps, child) end
-        end
-        for _, child in ipairs(index and index.unlocks[questID] or {}) do addID(row.followUps, child) end
-        row.after = explicit and { nextID } or row.followUps
-        row.earlier = row.previous or row.before
-        cache[questID] = row
-        return row
-    end
-
-    local row = read(id)
-    if not row or not needsCount or not index or (#row.earlier == 0 and #row.after == 0) then return row, read end
-
-    -- Count a linear chain only if both ends of each link agree. Stop on a branch,
-    -- a missing row, a loop or an active-parent requirement that changes the order.
-    local visited, total = { [id] = true }, 1
-    local function walk(direction, reverse, ordered)
-        local currentID, current = id, row
-        local distance = 0
-        while true do
-            local links = current[direction]
-            if #links > 1 or isID(current.parent) then return end
-            if #links == 0 then return distance end
-            local otherID = links[1]
-            if visited[otherID] or total >= maxSteps then return end
-            local other = read(otherID)
-            if not other or #other[reverse] ~= 1 or other[reverse][1] ~= currentID then return end
-            visited[otherID] = true
-            if ordered then ordered[#ordered + 1] = otherID end
-            total = total + 1
-            distance = distance + 1
-            currentID, current = otherID, other
-        end
-    end
-
-    local previousIDs, nextIDs = needsList and {}, needsList and {}
-    local earlier = walk("earlier", "after", previousIDs)
-    if earlier and walk("after", "earlier", nextIDs) then
-        row.step, row.total = earlier + 1, total
-        if needsList then
-            local ids = {}
-            for i = #previousIDs, 1, -1 do ids[#ids + 1] = previousIDs[i] end
-            ids[#ids + 1] = id
-            for _, nextID in ipairs(nextIDs) do ids[#ids + 1] = nextID end
-            row.ids = ids
-        end
-    end
-    return row, read
-end
 
 local function isDungeonQuest(id, area)
     local tag
@@ -181,143 +35,311 @@ local function isDungeonQuest(id, area)
     return dungeonAreas[area] == true
 end
 
-local function leadsToDungeon(id, native, read)
-    local queue, seen = { id }, { [id] = true }
-    local function enqueue(questID)
-        if #queue < maxSteps and not seen[questID] then
-            seen[questID] = true
-            queue[#queue + 1] = questID
-        end
+local function areaName(id)
+    if isID(id) and C_Map and C_Map.GetAreaInfo then
+        local ok, name = pcall(C_Map.GetAreaInfo, id)
+        if ok and name and name ~= "" then return name end
     end
+end
 
-    if native then
-        for i = native.step + 1, math.min(native.total, native.step + maxSteps - 1) do
-            enqueue(native.ids[i])
+-- Prefer a dungeon on the ordered route over one on a side branch.
+local function dungeonInfo(view)
+    local queue, seen = {}, {}
+    local function enqueue(id)
+        if not seen[id] and #queue < 60 then
+            seen[id] = true
+            queue[#queue+1] = id
         end
     end
+    for i = view.chain and view.chain.step or 1, #view.ids do enqueue(view.ids[i]) end
+    local ordered = #queue
     local i = 1
     while queue[i] do
-        local questID = queue[i]
-        local row = read and read(questID)
-        if isDungeonQuest(questID, row and row.area) then return true end
+        local id = queue[i]
+        local row = view.read(id)
+        local area = row and row.area
+        if isDungeonQuest(id, area) then
+            local name = dungeonAreas[area] and areaName(area)
+            local label = i == 1 and L.dungeon or (i <= ordered and L.leads or L.branch)
+            return dungeonIcon, name and (label .. ": " .. name) or nil
+        end
         if row then
-            for _, nextID in ipairs(row.followUps) do enqueue(nextID) end
+            for _, nextID in ipairs(row.follow) do enqueue(nextID) end
         end
         i = i + 1
     end
-    return false
+    return chainIcon
 end
 
-local function questName(db, id)
+local function questName(id)
     local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)
     if (not title or title == "") and db and type(db.name) == "function" then
         local ok, name = pcall(db.name, id)
         if ok then title = name end
     end
     if type(title) == "string" and title ~= "" then return title end
-    return "Quest #" .. id, true
+    return L.quest:format(id), true
 end
 
-local function addNames(tooltip, db, label, ids)
-    local names = {}
-    for i = 1, math.min(#ids, maxNames) do names[i] = questName(db, ids[i]) end
-    if #ids > maxNames then names[#names + 1] = ("+%d more"):format(#ids - maxNames) end
-    tooltip:AddLine(label .. ": " .. table.concat(names, ", "), 1, 1, 1, true)
-end
-
-local function getChain(id, mapID, needsList)
-    local db = LibQuestieDB and LibQuestieDB.Quest
-    local ok, native = pcall(nativeChain, id, mapID)
-    if not ok then native = nil end
-    local data, read
-    if db and type(db.GetAll) == "function" then
-        ok, data, read = pcall(dbChain, db, id, not native, needsList)
-        if not ok then data = nil end
+local function chainTitle(chain)
+    if not chain then return L.title end
+    if type(chain.name) == "string" and chain.name ~= "" then return chain.name end
+    local first, missing = questName(chain.ids[1])
+    if missing then return L.title end
+    for i = 2, chain.total do
+        if questName(chain.ids[i]) ~= first then return L.title end
     end
-    return db, native, data, read
+    return first
 end
 
 local function addChain(tooltip, id, mapID, onMap)
-    local db, native, data, read = getChain(id, mapID)
-    local before = data and data.before or {}
-    local previous = native and { native.previous } or data and data.previous or {}
-    local after = native and { native.next } or data and data.after or {}
-    local parent = data and data.parent
-
-    if not native and #before == 0 and #previous == 0 and #after == 0 and not isID(parent) then return end
-
+    local view = ns.resolve(id, mapID, false)
+    if not view then return end
+    local icon, destination = dungeonInfo(view)
+    local chain = view.chain
     tooltip:AddLine(" ")
-    local count = native or data
-    local checked, dungeon = pcall(leadsToDungeon, id, native, read)
-    local icon = checked and dungeon and dungeonIcon or chainIcon
-    local prefix = ""
-    if onMap or count.step then
+    local prefix = icon .. " "
+    if onMap or chain then
         local caption = icon
-        if count.step then caption = caption .. (" %d/%d"):format(count.step, count.total) end
-        if onMap then caption = caption .. "  " .. questName(db, id) end
+        if chain then caption = caption .. (" %d/%d"):format(chain.step, chain.total) end
+        if onMap then caption = caption .. "  " .. questName(id) end
         tooltip:AddLine(caption, 0.78, 0.78, 0.78, true)
-    else
-        prefix = icon .. " "
-    end
-
-    local function addDetail(label, ids)
-        addNames(tooltip, db, prefix .. label, ids)
         prefix = ""
     end
-    if #previous > 0 and not (#previous == 1 and #before == 1 and previous[1] == before[1]) then
-        addDetail("Previous", previous)
+    for _, groups in ipairs({ view.before, view.after }) do
+        for _, group in ipairs(groups) do
+            local ids, names = group.ids, {}
+            for i = 1, math.min(#ids, maxNames) do names[i] = questName(ids[i]) end
+            if #ids > maxNames then names[#names + 1] = L.more:format(#ids - maxNames) end
+            tooltip:AddLine(prefix .. group.label .. ": " .. table.concat(names, ", "), 1, 1, 1, true)
+            prefix = ""
+        end
     end
-    if #before > 0 then addDetail(data.requires, before) end
-    if isID(parent) then addDetail("Requires active", { parent }) end
-    if #after > 0 then addDetail(#after == 1 and "Next" or "Follow-ups", after) end
+    if destination then tooltip:AddLine(destination, 1, 0.82, 0.35, true) end
     return true
 end
 
-local function relatedQuests(id, read)
-    local seen = { [id] = true }
-    local function collect(earlier)
-        local queue = { id }
-        local function enqueue(questID)
-            if #queue < maxSteps and isID(questID) and not seen[questID] then
-                seen[questID] = true
-                queue[#queue + 1] = questID
-            end
-        end
-        local i = 1
-        while queue[i] do
-            local row = read(queue[i])
-            if row then
-                if earlier then
-                    for _, previousID in ipairs(row.before) do enqueue(previousID) end
-                    for _, previousID in ipairs(row.previous or {}) do enqueue(previousID) end
-                    enqueue(row.parent)
-                else
-                    for _, nextID in ipairs(row.followUps) do enqueue(nextID) end
-                end
-            end
-            i = i + 1
-        end
-        return queue
-    end
+local function inLog(id)
+    return C_QuestLog and C_QuestLog.GetLogIndexForQuestID and isID(C_QuestLog.GetLogIndexForQuestID(id))
+end
 
-    local before, after = collect(true), collect(false)
-    if #before == 1 and #after == 1 then return end
-    local entries = {}
-    if #before > 1 then
-        entries[#entries + 1] = "Earlier quests"
-        for i = #before, 2, -1 do entries[#entries + 1] = before[i] end
+local function completed(id)
+    return C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(id)
+end
+
+local function readyToTurnIn(id)
+    return C_QuestLog and C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
+end
+
+local starterTypes = { "Npc", "Object", "Item" }
+local function previewSource(id)
+    if not db or not db.GetAll then return end
+    local values = db.GetAll(id, { "questLevel", "startedBy" })
+    if not values then return end
+    local level, starters = values[1], values[2]
+    -- Only give a location when there is a single, unambiguous starter.
+    local count, entity, source = 0
+    if starters then
+        for i = 1, 3 do
+            local ids = starters[i]
+            if ids and #ids > 0 then
+                count = count + #ids
+                source = ids[1]
+                entity = lib[starterTypes[i]]
+            end
+        end
     end
-    entries[#entries + 1] = id
-    if #after > 1 then
-        entries[#entries + 1] = "Follow-ups"
-        for i = 2, #after do entries[#entries + 1] = after[i] end
-    end
-    return entries
+    if count ~= 1 or not entity or not entity.name then return level end
+    local name = entity.name(source)
+    if not name or name == "" then return level end
+    local zone = entity ~= lib.Item and entity.zoneID and areaName(entity.zoneID(source))
+    return level, zone and (name .. " · " .. zone) or name
 end
 
 local panel, mapPanelHooked, questGiverHooked, panelRefreshQueued
 local requestedTitles = {}
 local headerHeight = 54
+local hoveredRow
+local requestedRewardItems = {}
+local requestedRewardQuests = {}
+
+local function hideRowPreview(row)
+    if GameTooltip and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+end
+
+local function leavePanelRow(row)
+    if hoveredRow == row then hoveredRow = nil end
+    hideRowPreview(row)
+end
+
+local function previewObjectives(id)
+    local lines = {}
+    local function addText(text)
+        if type(text) ~= "string" or (issecretvalue and issecretvalue(text)) then return end
+        text = text:gsub("%$[Bb]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$")
+        if text ~= "" and #lines < 6 then lines[#lines + 1] = text end
+    end
+
+    local api = C_QuestLog
+    if api and type(api.GetQuestObjectives) == "function" then
+        local ok, objectives = pcall(api.GetQuestObjectives, id)
+        if ok and type(objectives) == "table" then
+            for _, objective in ipairs(objectives) do addText(objective.text) end
+        end
+    end
+    if #lines > 0 then return lines end
+
+    if db and type(db.objectivesText) == "function" then
+        local ok, objectives = pcall(db.objectivesText, id)
+        if ok and type(objectives) == "table" then
+            for _, text in ipairs(objectives) do addText(text) end
+        end
+    end
+    if #lines > 0 then return lines end
+
+    if QuestFrame and panel and panel:GetParent() == QuestFrame
+        and QuestFrame:IsVisible() and GetQuestID() == id
+        and type(GetObjectiveText) == "function" then
+        local ok, text = pcall(GetObjectiveText)
+        if ok then addText(text) end
+    end
+    return lines
+end
+
+local function previewRewardGroup(id, choice)
+    local items = {}
+    local fromNPC = QuestFrame and panel and panel:GetParent() == QuestFrame
+        and QuestFrame:IsVisible() and GetQuestID() == id
+    local kind = choice and "choice" or "reward"
+    local getCount, getInfo
+    if fromNPC then
+        getCount = choice and GetNumQuestChoices or GetNumQuestRewards
+        getInfo = GetQuestItemInfo
+    else
+        getCount = choice and GetNumQuestLogChoices or GetNumQuestLogRewards
+        getInfo = choice and GetQuestLogChoiceInfo or GetQuestLogRewardInfo
+    end
+    if type(getCount) ~= "function" or type(getInfo) ~= "function" then return items end
+    local ok, count
+    if fromNPC then ok, count = pcall(getCount) else ok, count = pcall(getCount, id) end
+    if not ok or type(count) ~= "number" then return items end
+    for index = 1, count do
+        local loaded, name, texture, quantity, quality, usable, itemID
+        local itemReward = true
+        if fromNPC then
+            loaded, name, texture, quantity, quality, usable, itemID = pcall(getInfo, kind, index)
+            if type(GetQuestItemInfoLootType) == "function" then
+                local checked, lootType = pcall(GetQuestItemInfoLootType, kind, index)
+                itemReward = checked and lootType == 0
+            end
+        else
+            loaded, name, texture, quantity, quality, usable, itemID = pcall(getInfo, index, id)
+        end
+        if loaded and itemReward and isID(itemID) then
+            if (not name or name == "" or not texture or not quality) and C_Item and C_Item.GetItemInfo then
+                local ok, itemName, _, rarity, _, _, _, _, _, _, icon = pcall(C_Item.GetItemInfo, itemID)
+                if ok and itemName then
+                    name, texture, quality = itemName, texture or icon, quality or rarity
+                end
+            end
+            local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+            if type(name) == "string" and name ~= "" and texture and color then
+                local text = ("|T%s:14:14:0:0|t %s"):format(texture, name)
+                if type(quantity) == "number" and quantity > 1 then
+                    text = text .. (" x%d"):format(quantity)
+                end
+                items[#items + 1] = { text = text, color = color }
+            elseif not requestedRewardItems[itemID] and C_Item and C_Item.RequestLoadItemDataByID then
+                requestedRewardItems[itemID] = true
+                pcall(C_Item.RequestLoadItemDataByID, itemID)
+            end
+        end
+    end
+    return items
+end
+
+local function loadPreviewRewards(id)
+    if requestedRewardQuests[id] or type(HaveQuestRewardData) ~= "function"
+        or not C_TaskQuest or type(C_TaskQuest.RequestPreloadRewardData) ~= "function" then return end
+    local ok, ready = pcall(HaveQuestRewardData, id)
+    if ok and not ready then
+        requestedRewardQuests[id] = true
+        pcall(C_TaskQuest.RequestPreloadRewardData, id)
+    end
+end
+
+local function addRewardGroup(tooltip, items, label)
+    if #items == 0 then return end
+    tooltip:AddLine(" ")
+    tooltip:AddLine(label, 0.78, 0.78, 0.78)
+    for _, item in ipairs(items) do
+        local color = item.color
+        tooltip:AddLine(item.text, color.r, color.g, color.b, true)
+    end
+end
+
+local function canOpen(id)
+    return panel and panel.questID ~= id and panel:GetParent() ~= QuestFrame
+        and QuestMapFrame_ShowQuestDetails and inLog(id) and not (InCombatLockdown and InCombatLockdown())
+end
+
+local function addRequirements(tooltip, record)
+    if not record then return end
+    if record.parent then
+        tooltip:AddLine(L.active .. ": " .. questName(record.parent), 1, 0.82, 0.35, true)
+    end
+    if #record.before < 2 then return end
+    tooltip:AddLine(record.requires, 0.78, 0.78, 0.78)
+    for i, id in ipairs(record.before) do
+        if i > 6 then
+            tooltip:AddLine(L.more:format(#record.before - 6), 0.78, 0.78, 0.78)
+            break
+        end
+        local done = completed(id)
+        local marker = done and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " or "- "
+        tooltip:AddLine(marker .. questName(id), done and 0.5 or 1, 1, done and 0.5 or 1, true)
+    end
+end
+
+local function refreshRowPreview()
+    local row = hoveredRow
+    if not row then return end
+    if not row:IsVisible() or not row:IsMouseOver() or not isID(row.questID) then
+        leavePanelRow(row)
+        return
+    end
+    local id = row.questID
+    local lines = previewObjectives(id)
+    local rewards = previewRewardGroup(id, false)
+    local choices = previewRewardGroup(id, true)
+    loadPreviewRewards(id)
+    if (#lines == 0 or #rewards + #choices == 0)
+        and not requestedTitles[id] and C_QuestLog and C_QuestLog.RequestLoadQuestByID then
+        requestedTitles[id] = true
+        pcall(C_QuestLog.RequestLoadQuestByID, id)
+    end
+    local ok, level, source = pcall(previewSource, id)
+    local record = row.record
+    local active = inLog(id)
+    if #lines + #rewards + #choices == 0 and not source and not active
+        and not (record and (#record.before > 1 or record.parent)) and not row.destination then
+        hideRowPreview(row)
+        return
+    end
+    local title = questName(id)
+    if ok and isID(level) then title = ("[%d] %s"):format(level, title) end
+    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+    GameTooltip:SetText(title, 1, 0.82, 0, 1, true)
+    if source then GameTooltip:AddLine(source, 0.76, 0.78, 0.82, true) end
+    if active then GameTooltip:AddLine(readyToTurnIn(id) and L.ready or L.log, 0.6, 1, 0.6) end
+    if row.destination then GameTooltip:AddLine(row.destination, 1, 0.82, 0.35, true) end
+    addRequirements(GameTooltip, record)
+    for _, text in ipairs(lines) do GameTooltip:AddLine(text, 1, 1, 1, true) end
+    addRewardGroup(GameTooltip, rewards, L.rewards)
+    addRewardGroup(GameTooltip, choices, L.choose)
+    if canOpen(id) then GameTooltip:AddLine(L.open, 0.7, 0.8, 1, true) end
+    GameTooltip:Show()
+end
 
 local function createChainPanel(host)
     local frame = CreateFrame("Frame", nil, host)
@@ -413,12 +435,28 @@ end
 
 local function getPanelRow(frame, i)
     if frame.rows[i] then return frame.rows[i] end
-    local row = CreateFrame("Frame", nil, frame.body)
+    local row = CreateFrame("Button", nil, frame.body)
+    row:RegisterForClicks("LeftButtonUp")
+    row:SetScript("OnClick", function(self)
+        if self.toggle then
+            panel.expanded[self.toggle] = not panel.expanded[self.toggle]
+            refreshChainPanel()
+        elseif self.questID and canOpen(self.questID) then
+            QuestMapFrame_ShowQuestDetails(self.questID)
+        end
+    end)
+    row:EnableMouse(true)
+    row:SetScript("OnEnter", function(self)
+        if not self.questID then return end
+        hoveredRow = self
+        refreshRowPreview()
+    end)
+    row:SetScript("OnLeave", leavePanelRow)
+    row:SetScript("OnHide", leavePanelRow)
     row.highlight = row:CreateTexture(nil, "BACKGROUND")
     row.highlight:SetAllPoints(row)
     row.highlight:SetColorTexture(0.69, 0.38, 0.09, 0.30)
     row.number = row:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-    row.number:SetPoint("TOPRIGHT", row, "TOPLEFT", 20, -5)
     row.number:SetShadowOffset(0, 0)
     row.number:SetTextColor(0.42, 0.24, 0.10)
     row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
@@ -435,15 +473,82 @@ local function getPanelRow(frame, i)
 end
 
 local function hideChainPanel()
-    if panel then
+    if panel and panel.questID then
+        if hoveredRow then leavePanelRow(hoveredRow) end
         panel:Hide()
+        UIFrameFadeRemoveFrame(panel)
+        panel:SetAlpha(1)
         panel.questID = nil
     end
 end
 
-local function showChainPanel(host, map, id, db, chain, entries, read, isDungeon)
+local function panelEntries(view, expanded)
+    local entries, numbers = {}, {}
+    local function append(groups, side)
+        for i, group in ipairs(groups) do
+            local key = side .. i
+            local ids = group.ids
+            entries[#entries+1] = group.label
+            local limit = expanded[key] and #ids or math.min(6, #ids)
+            for j = 1, limit do entries[#entries+1] = ids[j] end
+            if #ids > 6 then
+                entries[#entries+1] = {
+                    key = key, label = expanded[key] and L.less or L.more:format(#ids - limit),
+                }
+            end
+        end
+    end
+    append(view.before, "before")
+    for i, id in ipairs(view.ids) do
+        entries[#entries+1] = id
+        if view.chain then numbers[id] = i end
+    end
+    append(view.after, "after")
+    return entries, numbers
+end
+
+local function markState(row, id, selected)
+    row.done:Hide()
+    row.done:SetVertexColor(1, 1, 1)
+    if inLog(id) then
+        local ready = readyToTurnIn(id)
+        row.done:SetTexture(ready and "Interface\\GossipFrame\\ActiveQuestIcon"
+            or "Interface\\GossipFrame\\AvailableQuestIcon")
+        if ready then row.done:SetVertexColor(0.45, 1, 0.45) end
+        row.done:SetShown(ready or not selected)
+    elseif not selected and completed(id) then
+        row.done:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+        row.done:Show()
+        return true
+    end
+end
+
+local function progressText(view)
+    local chain = view.chain
+    if chain then return L.progress:format(chain.step, chain.total) end
+    local record = view.read(view.id)
+    if record and record.requires == L.all then
+        local done = 0
+        for _, id in ipairs(record.before) do
+            if completed(id) then done = done + 1 end
+        end
+        return L.requirements:format(done, #record.before)
+    end
+    local count = 0
+    for _, group in ipairs(view.after) do count = count + #group.ids end
+    if count > 1 then return L.follow:format(count) end
+    if record and record.target then return L.intro end
+    return L.related
+end
+
+local function showChainPanel(host, map, view)
+    local id, chain, read = view.id, view.chain, view.read
+    local icon, destination = dungeonInfo(view)
     panel = panel or createChainPanel(host)
+    local opening = not panel:IsVisible()
     local reopening = panel.questID ~= id or panel:GetParent() ~= host
+    if reopening then panel.expanded = {} end
+    local entries, numbers = panelEntries(view, panel.expanded)
     if panel:GetParent() ~= host then
         panel:SetParent(host)
         panel:SetFrameLevel(host:GetFrameLevel() + 6)
@@ -455,49 +560,53 @@ local function showChainPanel(host, map, id, db, chain, entries, read, isDungeon
     panel:SetWidth(width)
     local bodyWidth = width - 36
     panel.body:SetWidth(bodyWidth)
-    local title = chain and chain.name
-    panel.title:SetText(type(title) == "string" and title ~= "" and title or "Quest Chain")
-    local progress = chain and ("%d of %d"):format(chain.step, chain.total) or "Known links"
-    panel.progress:SetText((isDungeon and dungeonIcon or chainIcon) .. "  " .. progress)
+    panel.title:SetText(chainTitle(chain))
+    if panel.title.IsTruncated and panel.title:IsTruncated() then panel.title:SetText(L.title) end
+    panel.progress:SetWidth(width - 18)
+    panel.progress:SetMaxLines(1)
+    panel.progress:SetText(icon .. "  " .. progressText(view))
 
     local offset, selectedTop, selectedBottom = 4, 0, 0
     for i, entry in ipairs(entries) do
         local row = getPanelRow(panel, i)
-        local section = type(entry) == "string"
+        local section = type(entry) ~= "number"
+        row.toggle = type(entry) == "table" and entry.key or nil
         local selected = entry == id
+        row.questID = not section and entry or nil
+        row.record = not section and read(entry) or nil
+        row.destination = selected and destination or nil
+        row:EnableMouse(not section or row.toggle ~= nil)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", panel.body, "TOPLEFT", 0, -offset)
         row:SetWidth(bodyWidth)
         row.highlight:SetShown(selected)
+        row.number:ClearAllPoints()
+        row.number:SetPoint("TOPRIGHT", row, "TOPLEFT", 20, -5)
         row.text:ClearAllPoints()
         row.text:SetPoint("TOPLEFT", row, "TOPLEFT", section and 6 or 28, -5)
         row.text:SetWidth(bodyWidth - (section and 12 or 46))
         if section then
             row.number:SetText("")
-            row.text:SetText(entry)
+            row.text:SetText(row.toggle and entry.label or entry)
             row.text:SetTextColor(0.44, 0.24, 0.09)
             row.done:Hide()
         else
-            local name, missing = questName(db, entry)
+            local name, missing = questName(entry)
             if missing and not requestedTitles[entry] and C_QuestLog and C_QuestLog.RequestLoadQuestByID then
                 requestedTitles[entry] = true
                 pcall(C_QuestLog.RequestLoadQuestByID, entry)
             end
-            local completed = not selected and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted
-                and C_QuestLog.IsQuestFlaggedCompleted(entry)
-            local ok, record = false, nil
-            if read then ok, record = pcall(read, entry) end
-            local dungeon = isDungeonQuest(entry, ok and record and record.area)
-            row.number:SetText(chain and tostring(i) or (selected and ">" or "-"))
+            local done = markState(row, entry, selected)
+            local dungeon = isDungeonQuest(entry, row.record and row.record.area)
+            row.number:SetText(numbers[entry] and tostring(numbers[entry]) or (selected and ">" or "-"))
             row.text:SetText(dungeon and (dungeonIcon .. " " .. name) or name)
             if selected then
                 row.text:SetTextColor(0.22, 0.10, 0.03)
-            elseif completed then
+            elseif done then
                 row.text:SetTextColor(0.26, 0.31, 0.15)
             else
                 row.text:SetTextColor(0.27, 0.18, 0.10)
             end
-            row.done:SetShown(completed and true or false)
         end
         local height = math.max(section and 24 or 22, row.text:GetStringHeight() + 10)
         row:SetHeight(height)
@@ -513,12 +622,19 @@ local function showChainPanel(host, map, id, db, chain, entries, read, isDungeon
     panel.body:SetHeight(bodyHeight)
     panel:SetHeight(height)
     panel:Show()
+    if opening and GetCVar("instantQuestText") ~= "1" then
+        UIFrameFadeIn(panel, 0.14, 0.35, 1)
+    elseif not opening and reopening then
+        UIFrameFadeRemoveFrame(panel)
+        panel:SetAlpha(1)
+    end
     panel.scroll:UpdateScrollChildRect()
     if reopening and selectedBottom > viewport then
         previousScroll = math.max(0, selectedTop - math.floor(viewport / 3))
     end
     panel.scroll:SetVerticalScroll(math.min(previousScroll, math.max(0, bodyHeight - viewport)))
     if panel.bar then panel.bar:SetShown(bodyHeight > viewport) end
+    refreshRowPreview()
 end
 
 local function isVisible(frame)
@@ -543,16 +659,9 @@ local function updateChainPanel()
         hideChainPanel()
         return
     end
-    local db, native, data, read = getChain(id, mapID, true)
-    local chain = native or (data and data.ids and data)
-    local entries = chain and chain.ids
-    if not entries and data and read then
-        local ok, related = pcall(relatedQuests, id, read)
-        if ok then entries = related end
-    end
-    if entries then
-        local checked, dungeon = pcall(leadsToDungeon, id, native, read)
-        showChainPanel(host, map, id, db, chain, entries, read, checked and dungeon)
+    local view = ns.resolve(id, mapID, true)
+    if view then
+        showChainPanel(host, map, view)
     else
         hideChainPanel()
     end
@@ -618,7 +727,7 @@ end
 
 local function indexWhenReady()
     local function build()
-        startIndex(LibQuestieDB and LibQuestieDB.Quest)
+        ns.startIndex(refreshChainPanel)
     end
     local api = Questie and Questie.API
     if api and type(api.RegisterOnReady) == "function" then
@@ -641,8 +750,22 @@ loader:RegisterEvent("QUEST_GREETING")
 loader:RegisterEvent("QUEST_FINISHED")
 loader:RegisterEvent("DISPLAY_SIZE_CHANGED")
 loader:RegisterEvent("UI_SCALE_CHANGED")
+loader:RegisterEvent("QUEST_LOG_UPDATE")
+loader:RegisterEvent("QUEST_ITEM_UPDATE")
+loader:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 loader:SetScript("OnEvent", function(_, event, arg, success)
-    if event == "ADDON_LOADED" then
+    if event == "QUEST_LOG_UPDATE" then
+        if panel and panel:IsVisible() then
+            for _, row in ipairs(panel.rows) do
+                if row.questID and row:IsVisible() then markState(row, row.questID, row.questID == panel.questID) end
+            end
+            refreshRowPreview()
+        end
+    elseif event == "QUEST_ITEM_UPDATE" then
+        refreshRowPreview()
+    elseif event == "ITEM_DATA_LOAD_RESULT" then
+        if success and requestedRewardItems[arg] then refreshRowPreview() end
+    elseif event == "ADDON_LOADED" then
         hookChainPanel()
         if arg == addonName or arg == "Questie" or arg == "QuestieDB" then
             if not mapHooked then mapHooked = hookQuestieMap() end
