@@ -1,4 +1,4 @@
-QUEST CHAIN LITE 2.0.0
+QUEST CHAIN LITE 2.0.1
 World of Warcraft: Forever 1.60.1, interface 16001
 
 Install
@@ -12,9 +12,9 @@ Install
 
 Use
 
-Open the standard quest log and hover a quest name. The normal tooltip shows a
-short chain summary. Hovering a Questie quest pin on the world map shows the same
-summary for that pin's quest. Quests with no known chain get no extra lines.
+Hover a quest in the quest log or a Questie world map pin for a single line of
+chain progress and, when known, a dungeon destination. On pins with multiple
+quests, the line names the quest it describes. Open the quest for the full list.
 
 Open a quest in the map's quest log or at a quest giver to see its connections
 on a parchment panel. The panel follows the offer, progress and reward pages.
@@ -41,6 +41,16 @@ Reading the panel
   rewards. Active quests use live progress when available. Future quests
   depend on the data the client and QuestieDB can supply. Reward choices
   appear separately, with quantity and quality color when available.
+
+Changes in 2.0.1
+
+- Shortens map and quest log tooltips. Follow-up names stay in the panel.
+- Hides optional introductions once turned in or their destination is underway.
+  The log keeps the dungeon name when the introduction was the only link.
+- Insets the parchment, softens the selected row and aligns quest titles.
+  Short lists use the space normally reserved for the scrollbar.
+- Filters Blizzard's ordered steps using QuestieDB race and class restrictions
+  when available, then recalculates the step count.
 
 Changes in 2.0.0
 

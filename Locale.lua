@@ -1,7 +1,7 @@
 local _, ns = ...
 local en = {
     title = "Quest Chain", progress = "Step %d of %d", quest = "Quest #%d",
-    previous = "Previous", next = "Next", requires = "Requires", any = "Requires one",
+    previous = "Previous", oneFollow = "1 follow-up", requires = "Requires", any = "Requires one",
     all = "Requires all", active = "Requires active", intro = "Optional introduction",
     optional = "Optional", unlocks = "Unlocks", leads = "Leads to", also = "Also leads to",
     branch = "Dungeon branch", dungeon = "Dungeon", more = "+%d more", less = "Show fewer",
@@ -12,7 +12,7 @@ local en = {
 local translations = {
     deDE = {
         title = "Questreihe", progress = "Schritt %d von %d", quest = "Quest Nr. %d",
-        previous = "Vorher", next = "Danach", requires = "Benötigt", any = "Benötigt eine",
+        previous = "Vorher", oneFollow = "1 Folgequest", requires = "Benötigt", any = "Benötigt eine",
         all = "Benötigt alle", active = "Muss aktiv sein", intro = "Optionaler Einstieg",
         optional = "Optional", unlocks = "Schaltet frei", leads = "Führt zu", also = "Führt auch zu",
         branch = "Dungeon-Abzweig", dungeon = "Dungeon", more = "+%d weitere", less = "Weniger anzeigen",
@@ -22,7 +22,7 @@ local translations = {
     },
     frFR = {
         title = "Suite de quêtes", progress = "Étape %d sur %d", quest = "Quête n° %d",
-        previous = "Avant", next = "Suite", requires = "Requiert", any = "Au choix",
+        previous = "Avant", oneFollow = "1 suite", requires = "Requiert", any = "Au choix",
         all = "Toutes requises", active = "Doit être active", intro = "Introduction facultative",
         optional = "Facultatif", unlocks = "Débloque", leads = "Mène à", also = "Mène aussi à",
         branch = "Branche de donjon", dungeon = "Donjon", more = "+%d autres", less = "Afficher moins",

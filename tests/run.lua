@@ -19,6 +19,8 @@ local rows = {
     [17] = { name = "Hub" },
 }
 for i = 18, 26 do rows[i] = { name = "Branch " .. i, preQuestSingle = {17} } end
+rows[27] = { name = "Dungeon errand", breadcrumbs = {28}, zoneOrSort = 1581 }
+rows[28] = { name = "Old hint", breadcrumbForQuestId = 27, nextQuestInChain = 27 }
 local ids = {}
 for i = 1, #rows do ids[i] = i end
 
@@ -59,7 +61,7 @@ ns.startIndex(function() end)
 assert(not ns.resolve(2), "partial index")
 tick()
 C_Timer.After = function(_, f) f() end
-local function panel(id) return assert(ns.resolve(id, nil, true)) end
+local function panel(id) return assert(ns.resolve(id)) end
 for i = 2, 4 do
     local v = panel(i)
     assert(table.concat(v.ids, ",") == "2,3,4" and v.chain.step == i - 1)
@@ -74,9 +76,13 @@ assert(panel(10).before[1].label == ns.L.active)
 assert(not ns.resolve(11))
 assert(not panel(14).chain and not panel(15).chain)
 assert(not panel(16).chain and panel(16).after[1].ids[1] == 999)
-local summary = ns.resolve(3, nil, false)
-assert(#summary.before == 1 and summary.after[1].label == ns.L.next)
-assert(summary.after[2].ids[1] == 8)
+-- The optional introduction is also a reverse nextQuest link. Neither
+-- route should bring it back after turn-in or accepting the destination.
+C_QuestLog = { IsQuestFlaggedCompleted = function(id) return id == 7 end }
+assert(#panel(3).before == 1 and panel(3).before[1].ids[1] == 1)
+C_QuestLog = { GetLogIndexForQuestID = function(id) return id == 2 and 1 end }
+assert(#panel(2).before == 1)
+C_QuestLog = nil
 
 -- A refusal must not silently fall back to the deprecated global.
 LibQuestieDB = lib
@@ -88,6 +94,13 @@ C_QuestLine = {
     GetQuestLineQuests = function() return {2, 3, 5} end,
 }
 assert(native.resolve(3).chain.name == "Story" and ns.resolve(3).chain.next == 5)
+local mixed = {13, 2, 12, 3, 5}
+C_QuestLine.GetQuestLineQuests = function() return mixed end
+local filtered = panel(3).chain
+assert(filtered.step == 2 and filtered.total == 3 and filtered.previous == 2 and filtered.next == 5)
+assert(#mixed == 5 and not ns.resolve(13) and native.resolve(3).chain.total == 5)
+C_QuestLine.GetQuestLineQuests = function() return {13, 11} end
+assert(not ns.resolve(11), "no single-step chain after filtering")
 C_QuestLine.GetQuestLineQuests = function() return {2, 3, 3} end
 assert(not native.resolve(3) and ns.resolve(3).chain.next == 4)
 C_QuestLine = nil

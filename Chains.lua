@@ -32,6 +32,14 @@ end
 
 ns.isID = isID
 
+function ns.completed(id)
+    return C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(id)
+end
+
+function ns.inLog(id)
+    return C_QuestLog and C_QuestLog.GetLogIndexForQuestID and isID(C_QuestLog.GetLogIndexForQuestID(id))
+end
+
 -- Forever has race flags above bit 31. The client's bit.band truncates them.
 local function excluded(mask, flag)
     return isID(mask) and isID(flag) and math.floor(mask / flag) % 2 == 0
@@ -87,15 +95,18 @@ local function nativeChain(id, mapID)
     if not info and mapID then info = api.GetQuestLineInfo(id) end
     if not info or not isID(info.questLineID) then return end
 
-    local ids = api.GetQuestLineQuests(info.questLineID)
-    if type(ids) ~= "table" or #ids < 2 then return end
-    local seen, step = {}, nil
-    for index, questID in ipairs(ids) do
+    local raw = api.GetQuestLineQuests(info.questLineID)
+    if type(raw) ~= "table" or #raw < 2 then return end
+    local ids, seen, step = {}, {}, nil
+    for _, questID in ipairs(raw) do
         if not isID(questID) or seen[questID] then return end
         seen[questID] = true
-        if questID == id then step = index end
+        if not (index and index.hidden[questID]) then
+            ids[#ids + 1] = questID
+            if questID == id then step = #ids end
+        end
     end
-    if step then
+    if step and #ids > 1 then
         return { step = step, total = #ids, previous = ids[step - 1], next = ids[step + 1], ids = ids, name = info.questLineName }
     end
 end
@@ -192,17 +203,12 @@ local function segment(id, read)
     end
 end
 
--- The two surfaces share the same relationships. The panel also includes
--- the direct connections at either end of the sequence, never a flattened tree.
-local function sections(view, panel)
+-- Keep the surrounding connections separate from the numbered route.
+local function sections(view)
     local chain, read = view.chain, view.read
     local step = chain and chain.step or 1
     local before, after, seen = {}, {}, {}
-    if panel then
-        for _, id in ipairs(view.ids) do seen[id] = true end
-    else
-        seen[view.id] = true
-    end
+    for _, id in ipairs(view.ids) do seen[id] = true end
     local function group(list, label, ids)
         local out = {}
         for _, id in ipairs(ids) do
@@ -213,6 +219,14 @@ local function sections(view, panel)
     local function incoming(id)
         local row = read(id)
         if not row then return end
+        -- Breadcrumbs can also be listed as previous quests. Suppress both
+        -- references once the introduction or its destination is done.
+        if #row.intro > 0 then
+            local started = ns.inLog(id) or ns.completed(id)
+            for _, intro in ipairs(row.intro) do
+                if started or ns.completed(intro) then seen[intro] = true end
+            end
+        end
         group(before, L.active, { row.parent })
         group(before, row.requires, row.before)
         group(before, L.intro, row.intro)
@@ -240,26 +254,25 @@ local function sections(view, panel)
         group(after, L.optional, optional)
     end
     incoming(view.id)
-    if not panel and chain then
-        group(before, L.previous, { chain.previous })
-        group(after, L.next, { chain.next })
-    end
     outgoing(view.id, step < #view.ids)
-    if panel and chain then
+    if chain then
         if step > 1 then incoming(view.ids[1]) end
         if step < #view.ids then outgoing(view.ids[#view.ids], false) end
     end
     return before, after
 end
 
-function ns.resolve(id, mapID, panel)
-    if not isID(id) then return end
+function ns.resolve(id, mapID)
+    if not isID(id) or building or (index and index.hidden[id]) then return end
     local ok, chain = pcall(nativeChain, id, mapID)
     if not ok then chain = nil end
-    if not chain and building then return end
     local read = reader()
     chain = chain or segment(id, read)
     local view = { id = id, chain = chain, ids = chain and chain.ids or { id }, read = read }
-    view.before, view.after = sections(view, panel)
+    view.before, view.after = sections(view)
     if chain or #view.before + #view.after > 0 then return view end
+    -- Once a breadcrumb is irrelevant there is no chain to draw, but its
+    -- destination quest can still have a useful dungeon hint in the log.
+    local row = read(id)
+    if row and #row.intro > 0 then return nil, row.area end
 end

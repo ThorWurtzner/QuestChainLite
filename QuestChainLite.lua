@@ -1,7 +1,7 @@
 local addonName, ns = ...
 local L, lib, isID = ns.L, ns.lib, ns.isID
 local db = lib and lib.Quest
-local maxNames = 3
+local completed, inLog = ns.completed, ns.inLog
 local chainIcon = "|TInterface\\AddOns\\QuestChainLite\\Icon.tga:13:13:0:0|t"
 local dungeonIcon = "|A:Dungeon:13:13:0:0|a"
 local questieTags, refreshChainPanel
@@ -90,41 +90,6 @@ local function chainTitle(chain)
         if questName(chain.ids[i]) ~= first then return L.title end
     end
     return first
-end
-
-local function addChain(tooltip, id, mapID, onMap)
-    local view = ns.resolve(id, mapID, false)
-    if not view then return end
-    local icon, destination = dungeonInfo(view)
-    local chain = view.chain
-    tooltip:AddLine(" ")
-    local prefix = icon .. " "
-    if onMap or chain then
-        local caption = icon
-        if chain then caption = caption .. (" %d/%d"):format(chain.step, chain.total) end
-        if onMap then caption = caption .. "  " .. questName(id) end
-        tooltip:AddLine(caption, 0.78, 0.78, 0.78, true)
-        prefix = ""
-    end
-    for _, groups in ipairs({ view.before, view.after }) do
-        for _, group in ipairs(groups) do
-            local ids, names = group.ids, {}
-            for i = 1, math.min(#ids, maxNames) do names[i] = questName(ids[i]) end
-            if #ids > maxNames then names[#names + 1] = L.more:format(#ids - maxNames) end
-            tooltip:AddLine(prefix .. group.label .. ": " .. table.concat(names, ", "), 1, 1, 1, true)
-            prefix = ""
-        end
-    end
-    if destination then tooltip:AddLine(destination, 1, 0.82, 0.35, true) end
-    return true
-end
-
-local function inLog(id)
-    return C_QuestLog and C_QuestLog.GetLogIndexForQuestID and isID(C_QuestLog.GetLogIndexForQuestID(id))
-end
-
-local function completed(id)
-    return C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(id)
 end
 
 local function readyToTurnIn(id)
@@ -331,7 +296,11 @@ local function refreshRowPreview()
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     GameTooltip:SetText(title, 1, 0.82, 0, 1, true)
     if source then GameTooltip:AddLine(source, 0.76, 0.78, 0.82, true) end
-    if active then GameTooltip:AddLine(readyToTurnIn(id) and L.ready or L.log, 0.6, 1, 0.6) end
+    if active and readyToTurnIn(id) then
+        GameTooltip:AddLine(L.ready, 0.6, 1, 0.6)
+    elseif active and panel.questID ~= id and not canOpen(id) then
+        GameTooltip:AddLine(L.log, 0.6, 1, 0.6)
+    end
     if row.destination then GameTooltip:AddLine(row.destination, 1, 0.82, 0.35, true) end
     addRequirements(GameTooltip, record)
     for _, text in ipairs(lines) do GameTooltip:AddLine(text, 1, 1, 1, true) end
@@ -348,13 +317,16 @@ local function createChainPanel(host)
     frame:SetClampedToScreen(true)
 
     local paper = frame:CreateTexture(nil, "BACKGROUND")
-    paper:SetAllPoints(frame)
+    -- The border atlas has transparent outer edges. Keep parchment under
+    -- its inner rim, including behind the header and bottom corners.
+    paper:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6)
+    paper:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, 6)
     paper:SetAtlas("QuestDetailsBackgrounds")
 
     local header = frame:CreateTexture(nil, "ARTWORK", nil, -1)
-    header:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -4)
-    header:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -4)
-    header:SetHeight(headerHeight - 4)
+    header:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6)
+    header:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -6, -6)
+    header:SetHeight(headerHeight - 6)
     header:SetAtlas("questlog-reward-top-frame")
 
     local border = CreateFrame("Frame", nil, frame, "QuestLogBorderFrameTemplate")
@@ -373,8 +345,7 @@ local function createChainPanel(host)
     frame.progress:SetTextColor(0.82, 0.70, 0.54)
 
     local scroll = CreateFrame("ScrollFrame", "QuestChainLiteChainScroll", frame, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 11, -headerHeight)
-    scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -25, 10)
+    scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -headerHeight)
     scroll.scrollBarHideable = true
     frame.scroll, frame.bar = scroll, scroll.ScrollBar or QuestChainLiteChainScrollScrollBar
     frame.body = CreateFrame("Frame", nil, scroll)
@@ -453,19 +424,31 @@ local function getPanelRow(frame, i)
     end)
     row:SetScript("OnLeave", leavePanelRow)
     row:SetScript("OnHide", leavePanelRow)
+    -- A tapered wash of ink keeps the parchment visible at both edges.
+    local light = CreateColor(0.63, 0.29, 0.04, 0)
+    local dark = CreateColor(0.63, 0.29, 0.04, 0.26)
     row.highlight = row:CreateTexture(nil, "BACKGROUND")
-    row.highlight:SetAllPoints(row)
-    row.highlight:SetColorTexture(0.69, 0.38, 0.09, 0.30)
+    row.highlight:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -1)
+    row.highlight:SetPoint("BOTTOMRIGHT", row, "BOTTOM", 0, 1)
+    row.highlight:SetColorTexture(1, 1, 1)
+    row.highlight:SetGradient("HORIZONTAL", light, dark)
+    row.highlightRight = row:CreateTexture(nil, "BACKGROUND")
+    row.highlightRight:SetPoint("TOPLEFT", row, "TOP", 0, -1)
+    row.highlightRight:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 1)
+    row.highlightRight:SetColorTexture(1, 1, 1)
+    row.highlightRight:SetGradient("HORIZONTAL", dark, light)
     row.number = row:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     row.number:SetShadowOffset(0, 0)
-    row.number:SetTextColor(0.42, 0.24, 0.10)
+    row.number:SetPoint("TOPRIGHT", row, "TOPLEFT", 18, -6)
+    row.dungeon = row:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    row.dungeon:SetText(dungeonIcon)
     row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     row.text:SetJustifyH("LEFT")
     row.text:SetShadowOffset(0, 0)
     row.text:SetWordWrap(true)
     row.text:SetNonSpaceWrap(true)
     row.done = row:CreateTexture(nil, "ARTWORK")
-    row.done:SetPoint("TOPRIGHT", row, "TOPRIGHT", -3, -4)
+    row.done:SetPoint("TOPRIGHT", row, "TOPRIGHT", -3, -5)
     row.done:SetSize(13, 13)
     row.done:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
     frame.rows[i] = row
@@ -538,7 +521,47 @@ local function progressText(view)
     for _, group in ipairs(view.after) do count = count + #group.ids end
     if count > 1 then return L.follow:format(count) end
     if record and record.target then return L.intro end
+    if count == 1 then return L.oneFollow end
     return L.related
+end
+
+-- Questie already names the quest. Only repeat its title when the pin
+-- represents more than one quest and the step would otherwise be ambiguous.
+local function hasOtherQuests(tooltip, id)
+    for other in pairs(tooltip.questOrder or {}) do
+        if other ~= id then return true end
+    end
+    for _, quests in pairs(tooltip.npcAndObjectOrder or {}) do
+        for _, quest in pairs(quests) do
+            if quest.questId and quest.questId ~= id then return true end
+        end
+    end
+    return false
+end
+
+local function addChain(tooltip, id, mapID, onMap)
+    local view, area = ns.resolve(id, mapID)
+    if not view then
+        if onMap or not dungeonAreas[area] or not isDungeonQuest(id, area) then return end
+        local name = areaName(area)
+        if not name then return end
+        tooltip:AddLine(dungeonIcon .. " " .. L.dungeon .. ": " .. name, 1, 0.82, 0.35, true)
+        return true
+    end
+    local icon, destination = dungeonInfo(view)
+    local caption = progressText(view)
+    if caption == L.related and destination then
+        caption = destination
+    elseif caption == L.related then
+        caption = L.title
+    elseif destination then
+        caption = caption .. "  ·  |cffffd580" .. destination .. "|r"
+    end
+    if onMap and hasOtherQuests(tooltip, id) then
+        caption = questName(id) .. "  ·  " .. caption
+    end
+    tooltip:AddLine(icon .. " " .. caption, 0.84, 0.81, 0.73, true)
+    return true
 end
 
 local function showChainPanel(host, map, view)
@@ -558,15 +581,12 @@ local function showChainPanel(host, map, view)
     local previousScroll = not reopening and panel.scroll:GetVerticalScroll() or 0
     panel.questID = id
     panel:SetWidth(width)
-    local bodyWidth = width - 36
-    panel.body:SetWidth(bodyWidth)
     panel.title:SetText(chainTitle(chain))
     if panel.title.IsTruncated and panel.title:IsTruncated() then panel.title:SetText(L.title) end
     panel.progress:SetWidth(width - 18)
     panel.progress:SetMaxLines(1)
     panel.progress:SetText(icon .. "  " .. progressText(view))
 
-    local offset, selectedTop, selectedBottom = 4, 0, 0
     for i, entry in ipairs(entries) do
         local row = getPanelRow(panel, i)
         local section = type(entry) ~= "number"
@@ -576,15 +596,17 @@ local function showChainPanel(host, map, view)
         row.record = not section and read(entry) or nil
         row.destination = selected and destination or nil
         row:EnableMouse(not section or row.toggle ~= nil)
-        row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", panel.body, "TOPLEFT", 0, -offset)
-        row:SetWidth(bodyWidth)
         row.highlight:SetShown(selected)
-        row.number:ClearAllPoints()
-        row.number:SetPoint("TOPRIGHT", row, "TOPLEFT", 20, -5)
+        row.highlightRight:SetShown(selected)
+        if selected then
+            row.number:SetTextColor(0.38, 0.12, 0.02)
+        else
+            row.number:SetTextColor(0.46, 0.29, 0.15)
+        end
         row.text:ClearAllPoints()
-        row.text:SetPoint("TOPLEFT", row, "TOPLEFT", section and 6 or 28, -5)
-        row.text:SetWidth(bodyWidth - (section and 12 or 46))
+        row.text:SetPoint("TOPLEFT", row, "TOPLEFT", section and 6 or 26, -5)
+        row.dungeon:Hide()
+        row.textInset = section and 12 or 46
         if section then
             row.number:SetText("")
             row.text:SetText(row.toggle and entry.label or entry)
@@ -599,7 +621,13 @@ local function showChainPanel(host, map, view)
             local done = markState(row, entry, selected)
             local dungeon = isDungeonQuest(entry, row.record and row.record.area)
             row.number:SetText(numbers[entry] and tostring(numbers[entry]) or (selected and ">" or "-"))
-            row.text:SetText(dungeon and (dungeonIcon .. " " .. name) or name)
+            row.text:SetText(name)
+            if dungeon then
+                row.dungeon:ClearAllPoints()
+                row.dungeon:SetPoint("TOPRIGHT", row, "TOPRIGHT", -19, -5)
+                row.dungeon:Show()
+                row.textInset = row.textInset + 16
+            end
             if selected then
                 row.text:SetTextColor(0.22, 0.10, 0.03)
             elseif done then
@@ -608,15 +636,34 @@ local function showChainPanel(host, map, view)
                 row.text:SetTextColor(0.27, 0.18, 0.10)
             end
         end
-        local height = math.max(section and 24 or 22, row.text:GetStringHeight() + 10)
-        row:SetHeight(height)
         row:Show()
-        if selected then selectedTop, selectedBottom = offset, offset + height end
-        offset = offset + height
     end
     for i = #entries + 1, #panel.rows do panel.rows[i]:Hide() end
 
-    local bodyHeight = offset + 4
+    -- Only reserve a scrollbar gutter when needed. Measure again at the
+    -- narrower width so wrapped titles and the selected row stay aligned.
+    local function layout(right)
+        local bodyWidth = width - 12 - right
+        panel.scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -right, 10)
+        panel.body:SetWidth(bodyWidth)
+        local offset, selectedTop, selectedBottom = 4, 0, 0
+        for i = 1, #entries do
+            local row = panel.rows[i]
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", panel.body, "TOPLEFT", 0, -offset)
+            row:SetWidth(bodyWidth)
+            row.text:SetWidth(bodyWidth - row.textInset)
+            local height = math.max(24, row.text:GetStringHeight() + 10)
+            row:SetHeight(height)
+            if row.questID == id then selectedTop, selectedBottom = offset, offset + height end
+            offset = offset + height
+        end
+        return offset + 4, selectedTop, selectedBottom
+    end
+    local bodyHeight, selectedTop, selectedBottom = layout(12)
+    if bodyHeight > maxHeight - headerHeight - 10 then
+        bodyHeight, selectedTop, selectedBottom = layout(25)
+    end
     local height = math.min(maxHeight, headerHeight + bodyHeight + 10)
     local viewport = height - headerHeight - 10
     panel.body:SetHeight(bodyHeight)
@@ -659,7 +706,7 @@ local function updateChainPanel()
         hideChainPanel()
         return
     end
-    local view = ns.resolve(id, mapID, true)
+    local view = ns.resolve(id, mapID)
     if view then
         showChainPanel(host, map, view)
     else
